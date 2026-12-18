@@ -16,7 +16,7 @@ No other phase-0 definition exists in the repo (no issues, roadmap or PRs). The 
 - The harness is written in this repo, in Kotlin on JDK 27, using the skeleton's Gradle build.
 - The harness must be server-agnostic: it takes a base URL, so it can run against any repository, now and later against Jarhead itself.
 - "Failing-but-comprehensive" means the suite has no server to pass against yet. A harness that has never gone green is unproven, so we want a way to validate it (see "Validating the harness").
-- Publish-path conformance (`mvn deploy` PUTs, §1.2) is in the spec, but the architecture's Phase 2 is where it is built. Phase 0 specs it and, at most, tests the minimum.
+- Publish-path conformance (`mvn deploy` PUTs, §1.2) is spec only in Phase 0; it is built in the architecture's Phase 2.
 
 ## Decision 1: how to drive the clients
 
@@ -60,11 +60,13 @@ Also seed deliberately broken fixtures (bad checksum, malformed metadata) and as
 - **Scope:** read path first (releases, SNAPSHOT, ranges, `LATEST`/`RELEASE`, classifiers, checksums, `.asc`, metadata). The publish path is spec only, plus a PUT-conformance test if time allows.
 - **Layout:** `conformance/` Gradle module (tests plus fixtures) and `docs/spec/` for the written spec. The server URL comes from a system property, so Phase 1 reuses it unchanged.
 
-## Questions for you
+## Decisions (confirmed by the owner)
 
-1. Is the architecture doc's Phase 0 (spec + conformance harness) the scope you mean? If you meant something else, such as a prototype or a technology spike, say so.
-2. Should the harness test publish (`mvn deploy` PUT) in Phase 0, or only spec it?
-3. Which client versions must be supported (Maven 3.9.x and 4.x? Gradle 8.x and 9.x)?
-4. Is a Docker-based reference repo manager acceptable in CI, or should everything run without containers?
-5. Is it fine for the suite to live in this repo, as a `conformance` module, rather than a separate repo?
-6. Should the harness also test the Central fall-through proxy behavior (§8 migration note)?
+1. **Scope:** Phase 0 is the architecture doc's spec and conformance harness.
+2. **Publish path:** spec only for now. No `mvn deploy` PUT tests in Phase 0.
+3. **Client versions:** the harness targets the protocol, not specific tool versions. Gradle 9 is the floor. Maven floor: current major minus one. Maven 4 is the current major (4.0.0-rc-7 on Central, no GA yet), so the floor is Maven 3.9.x (latest 3.9.16). Maven 4 is a later addition once it is GA.
+4. **Docker in CI:** acceptable, e.g. for a reference repo manager.
+5. **Layout:** the suite lives in this repo as a `conformance` module.
+6. **Central fall-through proxy:** yes, the harness tests it (and the spec covers it).
+
+No open questions remain.
