@@ -64,9 +64,9 @@ Also seed deliberately broken fixtures (bad checksum, malformed metadata) and as
 
 1. **Scope:** Phase 0 is the architecture doc's spec and conformance harness.
 2. **Publish path:** spec only for now. No `mvn deploy` PUT tests in Phase 0.
-3. **Client versions:** the harness targets the protocol, not specific tool versions. Gradle 9 is the floor. No Maven floor was set (still open).
+3. **Client versions:** the harness targets the protocol, not specific tool versions. Gradle 9 is the floor. Maven floor: current major minus one. Maven 4 is the current major (4.0.0-rc-7 on Central, no GA yet), so the floor is Maven 3.9.x (latest 3.9.16). Maven 4 is a later addition once it is GA.
 4. **Docker in CI:** acceptable, e.g. for a reference repo manager.
 5. **Layout:** the suite lives in this repo as a `conformance` module.
-6. **Central fall-through proxy:** undecided ("maybe"). Treated as spec only for now.
+6. **Central fall-through proxy:** yes, the harness tests it (and the spec covers it).
 
-Still open: the minimum Maven version, and whether the fall-through proxy gets tests later.
+No open questions remain.
