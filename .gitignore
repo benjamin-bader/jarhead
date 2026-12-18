@@ -1,0 +1,10 @@
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+.kotlin/
+*.class
+.idea/
+*.iml
+.vscode/
+.DS_Store
+local.properties
