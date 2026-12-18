@@ -1,0 +1,46 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+}
+
+repositories {
+    mavenCentral()
+}
+
+configurations {
+    mavenClient
+}
+
+dependencies {
+    testImplementation libs.kotlin.test
+    testImplementation libs.bouncycastle.pg
+    testImplementation gradleTestKit()
+    mavenClient "org.apache.maven:apache-maven:${libs.versions.maven.client.get()}:bin@tar.gz"
+}
+
+kotlin {
+    jvmToolchain(27)
+}
+
+// Real Maven client under test, fetched from Maven Central as a distribution archive.
+def unpackMaven = tasks.register('unpackMaven', Copy) {
+    from { tarTree(configurations.mavenClient.singleFile) }
+    into layout.buildDirectory.dir('clients/maven')
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    dependsOn unpackMaven
+    // Where the suite finds the Maven client and the written spec.
+    systemProperty 'conformance.maven.home', layout.buildDirectory.dir("clients/maven/apache-maven-${libs.versions.maven.client.get()}").get().asFile.path
+    systemProperty 'conformance.maven.dependencyPlugin', libs.versions.maven.dependency.plugin.get()
+    systemProperty 'conformance.projectDir', projectDir.path
+    systemProperty 'conformance.workDir', layout.buildDirectory.dir('work').get().asFile.path
+    // Point the suite at another server instead of the built-in fixture server.
+    ['jarhead.repo.url', 'jarhead.repo.seedDir', 'jarhead.upstream.port'].each { key ->
+        providers.gradleProperty(key).orNull?.with { systemProperty key, it }
+    }
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat 'full'
+    }
+}
