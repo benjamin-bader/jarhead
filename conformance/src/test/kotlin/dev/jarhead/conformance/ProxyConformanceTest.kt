@@ -10,7 +10,8 @@ import kotlin.test.assertTrue
 
 /**
  * Fall-through to an upstream repository. The upstream is a fixture server the harness controls;
- * an external server must be configured to use it (jarhead.upstream.port).
+ * an external server must be configured to use it (jarhead.upstream.port). Stays as code: these
+ * cases need a second repository and request-log assertions, not single requests.
  */
 class ProxyConformanceTest {
     private lateinit var upstream: RepoUnderTest
@@ -36,11 +37,11 @@ class ProxyConformanceTest {
     @Spec("PRX-1")
     fun servesUpstreamFilesWithTheirChecksums() {
         upstream.content.release("up:lib:1.0", signed = true)
-        listOf("up/lib/1.0/lib-1.0.jar", "up/lib/1.0/lib-1.0.pom", "up/lib/maven-metadata.xml").forEach {
-            val viaProxy = Http.get("${repo.url}/$it")
-            assertEquals(200, viaProxy.status, it)
-            assertContentEquals(Http.get("${upstream.url}/$it").body, viaProxy.body, it)
-            assertEquals(emptyList(), Checks.checksumViolations(repo.url, it), it)
+        listOf("up/lib/1.0/lib-1.0.jar", "up/lib/1.0/lib-1.0.pom", "up/lib/maven-metadata.xml").forEach { path ->
+            val viaProxy = Http.get("${repo.url}/$path")
+            assertEquals(200, viaProxy.status, path)
+            assertContentEquals(Http.get("${upstream.url}/$path").body, viaProxy.body, path)
+            assertEquals(emptyList(), Checks.checksumViolations(repo.url, path), path)
         }
     }
 
@@ -53,7 +54,7 @@ class ProxyConformanceTest {
         val local = Http.get("${repo.url}/g/a/1.0/a-1.0.pom")
         assertEquals(200, local.status)
         assertTrue("<dependencies>" !in local.text, "served the upstream copy: ${local.text}")
-        assertTrue(upstream.requests!!.none { it.path == "g/a/1.0/a-1.0.pom" }, "upstream was consulted")
+        assertTrue(checkNotNull(upstream.requests).none { it.path == "g/a/1.0/a-1.0.pom" }, "upstream was consulted")
     }
 
     @Test
@@ -77,7 +78,7 @@ class ProxyConformanceTest {
         upstream.content.release("up:lib:1.0")
         upstream.clearRequests()
         repeat(3) { assertEquals(200, Http.get("${repo.url}/up/lib/1.0/lib-1.0.jar").status) }
-        assertEquals(1, upstream.requests!!.count { it.path == "up/lib/1.0/lib-1.0.jar" })
+        assertEquals(1, checkNotNull(upstream.requests).count { it.path == "up/lib/1.0/lib-1.0.jar" })
     }
 
     @Test

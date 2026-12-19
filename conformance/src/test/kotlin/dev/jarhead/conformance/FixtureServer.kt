@@ -2,6 +2,7 @@ package dev.jarhead.conformance
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -13,6 +14,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 data class RecordedRequest(val method: String, val path: String, val status: Int)
+
+private sealed interface Lookup {
+    data class Found(val bytes: ByteArray) : Lookup
+    data object Missing : Lookup
+    data object UpstreamUnreachable : Lookup
+}
+
+private fun isMutable(path: String) = path.contains("maven-metadata.xml") || path.contains("-SNAPSHOT/")
 
 /**
  * An in-JVM Maven repository that serves files from memory, records every request, and can
@@ -28,9 +37,9 @@ class FixtureServer(
     private val upstream: String? = null,
 ) : AutoCloseable {
     private val files = ConcurrentHashMap<String, ByteArray>()
-    private val cache = ConcurrentHashMap<String, ByteArray>()
+    private val cached = ConcurrentHashMap<String, ByteArray>()
     val requests = CopyOnWriteArrayList<RecordedRequest>()
-    private val http = HttpClient.newHttpClient()
+    private val upstreamClient = HttpClient.newHttpClient()
 
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", port), 0).apply {
         createContext("/", ::handle)
@@ -38,8 +47,8 @@ class FixtureServer(
         start()
     }
 
-    val port get() = server.address.port
-    val url get() = "http://127.0.0.1:$port"
+    val port: Int get() = server.address.port
+    val url: String get() = "http://127.0.0.1:$port"
 
     fun put(path: String, bytes: ByteArray) {
         files[path.trimStart('/')] = bytes
@@ -47,75 +56,68 @@ class FixtureServer(
 
     fun clearRequests() = requests.clear()
 
-    private fun handle(ex: HttpExchange) {
-        val method = ex.requestMethod
-        var path = ex.requestURI.path.trimStart('/')
+    private fun handle(exchange: HttpExchange) {
+        val method = exchange.requestMethod
+        var path = exchange.requestURI.path.trimStart('/')
         val status = try {
-            if (method != "GET" && method != "HEAD") return reply(ex, method, path, 405, null)
+            if (method != "GET" && method != "HEAD") return reply(exchange, method, path, 405, null)
             if (redirectToStorage && !path.startsWith("storage/")) {
-                ex.responseHeaders.add("Location", "$url/storage/$path")
-                return reply(ex, method, path, 302, null)
+                exchange.responseHeaders.add("Location", "$url/storage/$path")
+                return reply(exchange, method, path, 302, null)
             }
             path = path.removePrefix("storage/")
-            val body = files[path] ?: cache[path] ?: fetchUpstream(path)
-            when {
-                body == null -> 404
-                body === UPSTREAM_FAILED -> 502
-                else -> {
-                    cacheHeaders(ex, path)
-                    return reply(ex, method, path, 200, body)
+            when (val lookup = resolve(path)) {
+                is Lookup.Found -> {
+                    setCacheHeaders(exchange, path)
+                    return reply(exchange, method, path, 200, lookup.bytes)
                 }
+                Lookup.Missing -> 404
+                Lookup.UpstreamUnreachable -> 502
             }
         } catch (e: Exception) {
             e.printStackTrace()
             500
         }
-        reply(ex, method, path, status, null)
+        reply(exchange, method, path, status, null)
     }
 
-    private fun cacheHeaders(ex: HttpExchange, path: String) {
-        val mutable = path.contains("maven-metadata.xml") || path.contains("-SNAPSHOT/")
-        ex.responseHeaders.add("Cache-Control", if (mutable) "max-age=60" else "public, max-age=31536000, immutable")
-        ex.responseHeaders.add("Content-Type", "application/octet-stream")
-    }
-
-    private fun fetchUpstream(path: String): ByteArray? {
-        if (upstream == null) return null
+    /** Local files first, then the cache of immutable upstream files, then upstream itself. */
+    private fun resolve(path: String): Lookup {
+        (files[path] ?: cached[path])?.let { return Lookup.Found(it) }
+        if (upstream == null) return Lookup.Missing
         val response = try {
-            http.send(
+            upstreamClient.send(
                 HttpRequest.newBuilder(URI.create("$upstream/$path")).timeout(Duration.ofSeconds(10)).build(),
                 HttpResponse.BodyHandlers.ofByteArray(),
             )
-        } catch (e: java.io.IOException) {
-            return UPSTREAM_FAILED
+        } catch (_: IOException) {
+            return Lookup.UpstreamUnreachable
         }
         return when (response.statusCode()) {
-            200 -> response.body().also {
-                val mutable = path.contains("maven-metadata.xml") || path.contains("-SNAPSHOT/")
-                if (!mutable) cache[path] = it
-            }
-            404 -> null
-            else -> UPSTREAM_FAILED
+            200 -> Lookup.Found(response.body()).also { if (!isMutable(path)) cached[path] = response.body() }
+            404 -> Lookup.Missing
+            else -> Lookup.UpstreamUnreachable
         }
     }
 
-    private fun reply(ex: HttpExchange, method: String, path: String, status: Int, body: ByteArray?) {
+    private fun setCacheHeaders(exchange: HttpExchange, path: String) {
+        exchange.responseHeaders.add("Cache-Control", if (isMutable(path)) "max-age=60" else "public, max-age=31536000, immutable")
+        exchange.responseHeaders.add("Content-Type", "application/octet-stream")
+    }
+
+    private fun reply(exchange: HttpExchange, method: String, path: String, status: Int, body: ByteArray?) {
         requests += RecordedRequest(method, path, status)
         if (body == null) {
-            ex.sendResponseHeaders(status, -1)
+            exchange.sendResponseHeaders(status, -1)
         } else if (method == "HEAD") {
-            ex.responseHeaders.add("Content-Length", body.size.toString())
-            ex.sendResponseHeaders(status, -1)
+            exchange.responseHeaders.add("Content-Length", body.size.toString())
+            exchange.sendResponseHeaders(status, -1)
         } else {
-            ex.sendResponseHeaders(status, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
+            exchange.sendResponseHeaders(status, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
         }
-        ex.close()
+        exchange.close()
     }
 
     override fun close() = server.stop(0)
-
-    private companion object {
-        val UPSTREAM_FAILED = ByteArray(0)
-    }
 }

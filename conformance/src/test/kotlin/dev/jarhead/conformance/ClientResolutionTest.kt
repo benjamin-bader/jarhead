@@ -1,8 +1,6 @@
 package dev.jarhead.conformance
 
 import org.junit.jupiter.api.Assumptions.assumeTrue
-import java.io.File
-import java.util.jar.JarFile
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -10,37 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** A real build tool resolving from the repository under test. */
-interface Client {
-    val name: String
-    /** The "newest release" version selector in this client's notation. */
-    val latestRelease: String
-    /** Whether the client rejects a file whose served checksum is wrong (Gradle only checks that with dependency verification). */
-    val verifiesServerChecksums: Boolean
-    fun resolve(repoUrl: String, dependencies: List<String>, strictChecksums: Boolean = false, asMirror: Boolean = false): Resolved
-}
-
-object Maven : Client {
-    override val name = "maven"
-    override val latestRelease = "RELEASE"
-    override val verifiesServerChecksums = true
-    override fun resolve(repoUrl: String, dependencies: List<String>, strictChecksums: Boolean, asMirror: Boolean) =
-        MavenClient.resolve(repoUrl, dependencies, strictChecksums, asMirror)
-}
-
-object Gradle : Client {
-    override val name = "gradle"
-    override val latestRelease = "latest.release"
-    override val verifiesServerChecksums = false
-    override fun resolve(repoUrl: String, dependencies: List<String>, strictChecksums: Boolean, asMirror: Boolean) =
-        GradleClient.resolve(repoUrl, dependencies)
-}
-
-val clients = listOf(Maven, Gradle)
-
-/** The text a fixture jar carries: what it was published as, and which build was served. */
-fun fixtureText(jar: File): String = JarFile(jar).use { it.getInputStream(it.getEntry("jarhead-fixture.txt")).readBytes().toString(Charsets.UTF_8).trim() }
-
+/** A real build tool resolving from the repository under test. Stays as code: it drives real `mvn` and `gradle`. */
 class ClientResolutionTest {
     private lateinit var repo: RepoUnderTest
 
@@ -86,7 +54,9 @@ class ClientResolutionTest {
         val result = client.resolve(repo.url, listOf("g:app:1.0"))
         assertTrue(result.success, result.output)
         assertEquals(setOf("app-1.0.jar", "lib-1.0.jar", "leaf-1.0.jar"), result.files.map { it.name }.toSet())
-        assertTrue(repo.requests?.any { it.path == "base/parent/1/parent-1.pom" && it.status == 200 } ?: true)
+        repo.requests?.let { requests ->
+            assertTrue(requests.any { it.path == "base/parent/1/parent-1.pom" && it.status == 200 }, "$requests")
+        }
     }
 
     @Test
@@ -96,7 +66,9 @@ class ClientResolutionTest {
         val result = client.resolve(repo.url, listOf("g:a:[1.0,2.0)"))
         assertTrue(result.success, result.output)
         assertEquals("g:a:1.5  1.5", fixtureText(result.fileNamed("a-1.5.jar")))
-        assertTrue(repo.requests?.any { it.path == "g/a/maven-metadata.xml" && it.status == 200 } ?: true)
+        repo.requests?.let { requests ->
+            assertTrue(requests.any { it.path == "g/a/maven-metadata.xml" && it.status == 200 }, "$requests")
+        }
     }
 
     @Test
@@ -155,7 +127,7 @@ class ClientResolutionTest {
             val result = client.resolve(repo.url, listOf("g:a:1.0"))
             assertTrue(result.success, result.output)
             assertEquals("g:a:1.0  1.0", fixtureText(result.fileNamed("a-1.0.jar")))
-            assertTrue(repo.requests!!.any { it.status in 301..308 })
+            assertTrue(checkNotNull(repo.requests).any { it.status in 301..308 })
         }
     }
 

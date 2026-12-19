@@ -7,11 +7,11 @@ import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
 import org.bouncycastle.openpgp.PGPSignature
 import org.bouncycastle.openpgp.PGPSignatureGenerator
 import org.bouncycastle.openpgp.PGPSignatureList
+import org.bouncycastle.openpgp.PGPUtil
 import org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentSignerBuilder
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentVerifierBuilderProvider
 import org.bouncycastle.openpgp.operator.jcajce.JcaPGPKeyPair
-import org.bouncycastle.openpgp.PGPUtil
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.KeyPairGenerator
@@ -23,7 +23,8 @@ enum class Checksum(val extension: String, private val algorithm: String) {
     MD5("md5", "MD5"),
     SHA1("sha1", "SHA-1"),
     SHA256("sha256", "SHA-256"),
-    SHA512("sha512", "SHA-512");
+    SHA512("sha512", "SHA-512"),
+    ;
 
     fun hex(bytes: ByteArray): String =
         MessageDigest.getInstance(algorithm).digest(bytes).joinToString("") { "%02x".format(it) }

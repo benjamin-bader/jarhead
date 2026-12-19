@@ -22,7 +22,8 @@ interface RepoUnderTest : AutoCloseable {
 
     companion object {
         val externalUrl: String? get() = System.getProperty("jarhead.repo.url")
-        val isFixture get() = externalUrl == null
+
+        val isFixture: Boolean get() = externalUrl == null
 
         /** The port an external server's upstream is configured to use, if any. */
         val upstreamPort: Int? get() = System.getProperty("jarhead.upstream.port")?.toInt()
@@ -41,9 +42,9 @@ interface RepoUnderTest : AutoCloseable {
 }
 
 class FixtureRepo(val server: FixtureServer) : RepoUnderTest {
-    override val url get() = server.url
+    override val url: String get() = server.url
     override val content = RepoContent(server::put)
-    override val requests get() = server.requests
+    override val requests: List<RecordedRequest> get() = server.requests
     override fun clearRequests() = server.clearRequests()
     override fun close() = server.close()
 }
@@ -51,7 +52,7 @@ class FixtureRepo(val server: FixtureServer) : RepoUnderTest {
 private class ExternalRepo(override val url: String, private val seedDir: Path) : RepoUnderTest {
     override val content = RepoContent { path, bytes ->
         val target = seedDir.resolve(path)
-        Files.createDirectories(target.parent)
+        target.parent?.let(Files::createDirectories)
         Files.write(target, bytes)
     }
     override val requests: List<RecordedRequest>? = null

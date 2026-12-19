@@ -10,7 +10,8 @@ import kotlin.test.assertTrue
  * suite cannot pass vacuously. Always runs against the built-in fixture server.
  */
 class HarnessSelfTest {
-    private fun withServer(block: (FixtureServer, RepoContent) -> Unit) = FixtureServer().use { block(it, RepoContent(it::put)) }
+    private fun withServer(block: (FixtureServer, RepoContent) -> Unit) =
+        FixtureServer().use { server -> block(server, RepoContent { path, bytes -> server.put(path, bytes) }) }
 
     @Test
     fun aCorrectRepoHasNoViolations() = withServer { server, content ->
@@ -66,5 +67,52 @@ class HarnessSelfTest {
         val signature = Pgp.signArmored(data)
         assertTrue(Pgp.verify(data, signature))
         assertTrue(!Pgp.verify("other".toByteArray(), signature))
+    }
+
+    // The wire table's own rules, against deliberately broken fixtures.
+
+    @Test
+    fun theTableChecksumRuleCatchesAWrongDigest() = withServer { server, content ->
+        content.release("g:a:1.0")
+        content.overwrite("g/a/1.0/a-1.0.jar.sha1", "0".repeat(40).toByteArray())
+        val response = Http.get("${server.url}/g/a/1.0/a-1.0.jar.sha1")
+        val violations = checksumOf(fixture("g:a:1.0").jar, Checksum.SHA1).violations(response, Evaluation(server.url, content))
+        assertContains(violations.single(), "does not match")
+    }
+
+    @Test
+    fun theTableChecksumRuleCatchesAMissingSibling() {
+        FixtureServer().use { server ->
+            // Publish as usual, but drop the .sha1 sibling on the way into the server.
+            val publisher = RepoContent { path, bytes -> if (!path.endsWith(".sha1")) server.put(path, bytes) }
+            publisher.release("g:a:1.0")
+            val response = Http.get("${server.url}/g/a/1.0/a-1.0.jar.sha1")
+            val violations = checksumOf(fixture("g:a:1.0").jar, Checksum.SHA1).violations(response, Evaluation(server.url, publisher))
+            assertTrue(violations.isNotEmpty(), "a missing checksum sibling must be caught")
+        }
+    }
+
+    @Test
+    fun theTableMetadataRuleCatchesABadVersionList() = withServer { server, content ->
+        content.release("g:a:1.0")
+        server.put(
+            "g/a/maven-metadata.xml",
+            """<metadata><groupId>g</groupId><artifactId>a</artifactId><versioning>
+               <latest>1.1</latest><release>1.1</release>
+               <versions><version>1.1</version></versions>
+               <lastUpdated>20260101000000</lastUpdated></versioning></metadata>""".toByteArray(),
+        )
+        val response = Http.get("${server.url}/g/a/maven-metadata.xml")
+        val violations = artifactMetadata("g:a", versions = listOf("1.0", "1.1")).violations(response, Evaluation(server.url, content))
+        assertTrue(violations.isNotEmpty(), "a metadata file missing a published version must be caught")
+    }
+
+    @Test
+    fun theTableSignatureRuleCatchesATamperedFile() = withServer { server, content ->
+        content.release("g:signed:1.0", signed = true)
+        content.overwrite("g/signed/1.0/signed-1.0.jar", "tampered".toByteArray())
+        val response = Http.get("${server.url}/g/signed/1.0/signed-1.0.jar.asc")
+        val violations = pgpSignatureOver(fixture("g:signed:1.0").jar).violations(response, Evaluation(server.url, content))
+        assertContains(violations.single(), "does not verify")
     }
 }

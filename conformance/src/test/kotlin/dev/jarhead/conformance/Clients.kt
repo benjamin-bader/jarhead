@@ -6,16 +6,53 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.jar.JarFile
 
 /** Outcome of running a real client: its exit status, output, and the files it resolved. */
 class Resolved(val success: Boolean, val output: String, val files: List<File>) {
-    fun fileNamed(name: String) = files.singleOrNull { it.name == name }
-        ?: error("expected one resolved file named $name, got ${files.map { it.name }}\n$output")
+    fun fileNamed(name: String): File =
+        files.singleOrNull { it.name == name } ?: error("expected one resolved file named $name, got ${files.map { it.name }}\n$output")
 }
 
+/** A real build tool resolving from the repository under test. */
+interface Client {
+    val name: String
+
+    /** The "newest release" version selector in this client's notation. */
+    val latestRelease: String
+
+    /** Whether the client rejects a file whose served checksum is wrong (Gradle only checks that with dependency verification). */
+    val verifiesServerChecksums: Boolean
+
+    fun resolve(repoUrl: String, dependencies: List<String>, strictChecksums: Boolean = false, asMirror: Boolean = false): Resolved
+}
+
+object Maven : Client {
+    override val name = "maven"
+    override val latestRelease = "RELEASE"
+    override val verifiesServerChecksums = true
+    override fun resolve(repoUrl: String, dependencies: List<String>, strictChecksums: Boolean, asMirror: Boolean) =
+        MavenClient.resolve(repoUrl, dependencies, strictChecksums, asMirror)
+}
+
+object Gradle : Client {
+    override val name = "gradle"
+    override val latestRelease = "latest.release"
+    override val verifiesServerChecksums = false
+    override fun resolve(repoUrl: String, dependencies: List<String>, strictChecksums: Boolean, asMirror: Boolean) =
+        GradleClient.resolve(repoUrl, dependencies)
+}
+
+val clients = listOf(Maven, Gradle)
+
+/** The text a fixture jar carries: what it was published as, and which build was served. */
+fun fixtureText(jar: File): String =
+    JarFile(jar).use { it.getInputStream(it.getEntry("jarhead-fixture.txt")).readBytes().decodeToString().trim() }
+
 object Harness {
-    val workDir: Path = Path.of(System.getProperty("conformance.workDir")).also { Files.createDirectories(it) }
+    val workDir: Path = Path.of(System.getProperty("conformance.workDir")).also(Files::createDirectories)
     val projectDir: Path = Path.of(System.getProperty("conformance.projectDir")).parent
+
     fun tempDir(prefix: String): Path = Files.createTempDirectory(workDir, prefix)
 }
 
@@ -31,8 +68,8 @@ object MavenClient {
         if (!Files.exists(dir.resolve("done"))) {
             val project = Harness.tempDir("maven-warm-project")
             Files.writeString(project.resolve("pom.xml"), pom(emptyList(), repoUrl = null, mirror = false))
-            val result = run(project, dir, tail = null, "$dependencyPlugin:build-classpath", "-Dmdep.outputFile=cp.txt")
-            check(result.first == 0) { "could not warm the Maven plugin cache:\n${result.second}" }
+            val result = execute(project, dir, warmRepo = null, "$dependencyPlugin:build-classpath", "-Dmdep.outputFile=cp.txt")
+            check(result.success) { "could not warm the Maven plugin cache:\n${result.output}" }
             Files.createDirectories(dir)
             Files.writeString(dir.resolve("done"), "")
         }
@@ -55,36 +92,43 @@ object MavenClient {
         Files.writeString(project.resolve("pom.xml"), pom(dependencies, repoUrl, asMirror))
         Files.writeString(project.resolve("settings.xml"), settings(repoUrl, asMirror))
         val args = buildList {
-            add("$dependencyPlugin:build-classpath"); add("-Dmdep.outputFile=cp.txt"); add("-s"); add("settings.xml")
+            add("$dependencyPlugin:build-classpath")
+            add("-Dmdep.outputFile=cp.txt")
+            add("-s")
+            add("settings.xml")
             if (strictChecksums) add("--strict-checksums")
             if (updateSnapshots) add("--update-snapshots")
         }
-        val (code, output) = run(project, localRepo, tail = warm, *args.toTypedArray())
+        val result = execute(project, localRepo, warm, *args.toTypedArray())
         val classpath = project.resolve("cp.txt")
-        val files = if (code == 0 && Files.exists(classpath)) {
-            Files.readString(classpath).split(File.pathSeparator).filter { it.isNotBlank() }.map(::File)
-        } else emptyList()
-        return Resolved(code == 0, output, files)
+        val files = if (result.success && Files.exists(classpath)) {
+            Files.readString(classpath).split(File.pathSeparator).filter(String::isNotBlank).map(::File)
+        } else {
+            emptyList()
+        }
+        return Resolved(result.success, result.output, files)
     }
 
-    private fun run(project: Path, localRepo: Path, tail: Path?, vararg args: String): Pair<Int, String> {
+    private fun execute(project: Path, localRepo: Path, warmRepo: Path?, vararg args: String): CliResult {
         val command = buildList {
-            add(home.resolve("bin/mvn").toString()); add("--batch-mode"); add("--no-transfer-progress")
+            add(home.resolve("bin/mvn").toString())
+            add("--batch-mode")
+            add("--no-transfer-progress")
             add("-Dmaven.repo.local=$localRepo")
-            if (tail != null) add("-Dmaven.repo.local.tail=$tail")
+            if (warmRepo != null) add("-Dmaven.repo.local.tail=$warmRepo")
             addAll(args)
         }
         val process = ProcessBuilder(command).directory(project.toFile()).redirectErrorStream(true)
             .also { it.environment()["JAVA_HOME"] = System.getProperty("java.home") }.start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(5, TimeUnit.MINUTES)) { "mvn timed out:\n$output" }
-        return process.exitValue() to output
+        return CliResult(process.exitValue() == 0, output)
     }
 
     private fun dependencyXml(coordinates: String): String {
-        val p = coordinates.split(':')
-        return "<dependency><groupId>${p[0]}</groupId><artifactId>${p[1]}</artifactId><version>${p[2]}</version>" +
-            (p.getOrNull(3)?.let { "<classifier>$it</classifier>" } ?: "") + "</dependency>"
+        val parts = coordinates.split(':')
+        return "<dependency><groupId>${parts[0]}</groupId><artifactId>${parts[1]}</artifactId><version>${parts[2]}</version>" +
+            (parts.getOrNull(3)?.let { "<classifier>$it</classifier>" } ?: "") + "</dependency>"
     }
 
     private fun pom(dependencies: List<String>, repoUrl: String?, mirror: Boolean) = """
@@ -106,7 +150,7 @@ object MavenClient {
 
 /** Runs real Gradle (the version running the build, 9.x) through TestKit. */
 object GradleClient {
-    private val testKitDir: Path by lazy { Harness.workDir.resolve("gradle-testkit").also { Files.createDirectories(it) } }
+    private val testKitDir: Path by lazy { Harness.workDir.resolve("gradle-testkit").also(Files::createDirectories) }
 
     /** Resolve [dependencies] (Gradle notation, e.g. `g:a:1.0`, `g:a:1.0:sources@jar`) from [repoUrl]. */
     fun resolve(repoUrl: String, dependencies: List<String>): Resolved {
@@ -128,12 +172,14 @@ object GradleClient {
             .withProjectDir(project.toFile())
             .withTestKitDir(testKitDir.toFile())
             .withArguments("resolveAll", "--console=plain", "--quiet", "--refresh-dependencies")
-        val (success, output) = try {
-            true to runner.build().output
+        val result = try {
+            CliResult(true, runner.build().output)
         } catch (e: UnexpectedBuildFailure) {
-            false to e.buildResult.output
+            CliResult(false, e.buildResult.output)
         }
-        val files = output.lines().filter { it.startsWith("RESOLVED ") }.map { File(it.removePrefix("RESOLVED ")) }
-        return Resolved(success, output, files)
+        val files = result.output.lines().filter { it.startsWith("RESOLVED ") }.map { File(it.removePrefix("RESOLVED ")) }
+        return Resolved(result.success, result.output, files)
     }
 }
+
+private data class CliResult(val success: Boolean, val output: String)
