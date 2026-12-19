@@ -1,8 +1,13 @@
 [versions]
 kotlin = "2.5.0"
+bouncycastle = "1.87"
+# Client floors for the conformance suite: Maven = current major (4) minus one, Gradle 9.
+maven-client = "3.9.16"
+maven-dependency-plugin = "3.11.0"
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test" }
+bouncycastle-pg = { module = "org.bouncycastle:bcpg-jdk18on", version.ref = "bouncycastle" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

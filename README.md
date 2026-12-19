@@ -2,7 +2,7 @@
 
 A federated Maven repository: a central metadata/index plane plus publisher-run storage nodes. See [docs/jarhead-architecture.md](docs/jarhead-architecture.md) for the design and phased plan, and [docs/phase-0-options.md](docs/phase-0-options.md) for the options under consideration for Phase 0.
 
-This repository is currently a project skeleton only.
+Phase 0 (spec and conformance harness) is in progress: the protocol spec is in [docs/spec/](docs/spec) and the conformance suite in [conformance/](conformance).
 
 ## Requirements
 
@@ -13,11 +13,14 @@ This repository is currently a project skeleton only.
 ```sh
 ./gradlew build   # compile and test
 ./gradlew run     # run the sample main
+./gradlew :conformance:test   # conformance suite only (needs network)
 ```
 
 ## Layout
 
 - `app/` – the main module (Kotlin, built with Gradle's Groovy DSL).
+- `conformance/` – the conformance suite (real `mvn` and `gradle` against a repository); see its README.
+- `docs/spec/` – the written protocol spec.
 - `gradle/libs.versions.toml` – version catalog.
 
 ## Toolchain notes
